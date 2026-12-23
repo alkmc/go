@@ -1,0 +1,15 @@
+Written by hand.
+Test module with a subpackage that is dropped in v1.1.0.
+
+-- .mod --
+module example.net/pkgdropped
+
+go 1.21
+-- .info --
+{"Version":"v1.1.0"}
+-- go.mod --
+module example.net/pkgdropped
+
+go 1.21
+-- pkgdropped.go --
+package pkgdropped

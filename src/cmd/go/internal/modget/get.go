@@ -54,7 +54,7 @@ import (
 var CmdGet = &base.Command{
 	// Note: flags below are listed explicitly because they're the most common.
 	// Do not send CLs removing them because they're covered by [get flags].
-	UsageLine: "go get [-t] [-u] [-tool] [build flags] [packages]",
+	UsageLine: "go get [-e] [-t] [-u] [-tool] [build flags] [packages]",
 	Short:     "add dependencies to current module and install them",
 	Long: `
 Get resolves its command-line arguments to packages at specific module versions,
@@ -112,6 +112,9 @@ test dependencies as well.
 The -tool flag instructs go to add a matching tool line to go.mod for each
 listed package. If -tool is used with @none, the line will be removed.
 See 'go help tool' for more information.
+
+The -e flag instructs get to attempt to proceed despite errors encountered
+while loading packages.
 
 The -x flag prints commands as they are executed. This is useful for
 debugging version control commands when a module is downloaded directly
@@ -211,6 +214,7 @@ variable for future go command invocations.
 
 var (
 	getD        dFlag
+	getE        = CmdGet.Flag.Bool("e", false, "report errors but proceed anyway")
 	getF        = CmdGet.Flag.Bool("f", false, "no-op; formerly forced get of package even if it did not appear to be used")
 	getFix      = CmdGet.Flag.Bool("fix", false, "no-op; formerly ran 'go fix' on downloaded packages")
 	getM        = CmdGet.Flag.Bool("m", false, "no-op; flag is no longer supported")
@@ -411,7 +415,7 @@ func runGet(ctx context.Context, cmd *base.Command, args []string) {
 	// using modload.EnterWorkspace when doing the final load, and then switch back.
 	r.checkPackageProblems(moduleLoader, ctx, pkgPatterns)
 
-	// Everything succeeded. Update go.mod.
+	// Update go.mod.
 	oldReqs := reqsFromGoMod(modload.ModFile(moduleLoader))
 	// Record whether the main module's go.mod already had a go directive before
 	// WriteGoMod rewrites (and re-indexes) the file. If it did not, the go
@@ -1684,7 +1688,7 @@ func (r *resolver) checkPackageProblems(ld *modload.Loader, ctx context.Context,
 		}
 		matches, pkgs := modload.LoadPackages(ld, ctx, pkgOpts, pkgPatterns...)
 		for _, m := range matches {
-			if len(m.Errs) > 0 {
+			if len(m.Errs) > 0 && !*getE {
 				base.SetExitStatus(1)
 				break
 			}
@@ -1702,7 +1706,9 @@ func (r *resolver) checkPackageProblems(ld *modload.Loader, ctx context.Context,
 					continue
 				}
 
-				base.SetExitStatus(1)
+				if !*getE {
+					base.SetExitStatus(1)
+				}
 				if ambiguousErr, ok := errors.AsType[*modload.AmbiguousImportError](err); ok {
 					for _, m := range ambiguousErr.Modules {
 						relevantMods[m] |= hasPkg

@@ -694,7 +694,7 @@
 //
 // Usage:
 //
-//	go get [-t] [-u] [-tool] [build flags] [packages]
+//	go get [-e] [-t] [-u] [-tool] [build flags] [packages]
 //
 // Get resolves its command-line arguments to packages at specific module versions,
 // updates go.mod to require those versions, and downloads source code into the
@@ -751,6 +751,9 @@
 // The -tool flag instructs go to add a matching tool line to go.mod for each
 // listed package. If -tool is used with @none, the line will be removed.
 // See 'go help tool' for more information.
+//
+// The -e flag instructs get to attempt to proceed despite errors encountered
+// while loading packages.
 //
 // The -x flag prints commands as they are executed. This is useful for
 // debugging version control commands when a module is downloaded directly

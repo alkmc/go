@@ -1,0 +1,25 @@
+Written by hand.
+Test module that imports a package dropped in
+example.net/pkgdropped v1.1.0.
+
+-- .mod --
+module example.net/usepkgdropped
+
+go 1.21
+
+require example.net/pkgdropped v1.0.0
+-- .info --
+{"Version":"v1.0.0"}
+-- go.mod --
+module example.net/usepkgdropped
+
+go 1.21
+
+require example.net/pkgdropped v1.0.0
+-- usepkgdropped.go --
+package usepkgdropped
+
+import (
+	_ "example.net/pkgdropped"
+	_ "example.net/pkgdropped/subpkg"
+)

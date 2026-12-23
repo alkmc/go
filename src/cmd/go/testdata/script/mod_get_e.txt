@@ -1,0 +1,244 @@
+# 'go get -e' should report errors encountered while loading packages
+# but update go.mod anyway. See https://go.dev/issue/53737.
+
+go mod tidy
+cp go.mod go.mod.orig
+cp go.sum go.sum.orig
+
+
+# Without -e, a package dropped by an upgrade of a transitive dependency
+# fails the command and leaves go.mod and go.sum untouched.
+
+! go get -u ./...
+stderr '^go: example.com/m imports\n\texample.net/usepkgdropped imports\n\texample.net/pkgdropped/subpkg: cannot find module providing package example.net/pkgdropped/subpkg$'
+! stderr upgraded
+cmp go.mod go.mod.orig
+cmp go.sum go.sum.orig
+
+
+# With -e, the same error is reported exactly once, but go.mod and go.sum
+# are updated and the command succeeds.
+
+go get -e -u ./...
+stderr -count=1 '^go: example.com/m imports\n\texample.net/usepkgdropped imports\n\texample.net/pkgdropped/subpkg: cannot find module providing package example.net/pkgdropped/subpkg$'
+stderr '^go: upgraded example.net/pkgdropped v1.0.0 => v1.1.0$'
+cmp go.mod go.mod.upgraded
+grep '^example.net/pkgdropped v1.1.0 h1:' go.sum
+grep '^example.net/pkgdropped v1.1.0/go.mod h1:' go.sum
+go mod verify
+go list -m all
+stdout '^example.net/pkgdropped v1.1.0$'
+
+# The build still reports the problem.
+! go build ./...
+stderr 'example.net/pkgdropped/subpkg'
+
+# Pinning the offending module back is enough to recover.
+go get example.net/pkgdropped@v1.0.0
+stderr '^go: downgraded example.net/pkgdropped v1.1.0 => v1.0.0$'
+cmp go.mod go.mod.orig
+go build ./...
+
+
+# -e does not suppress errors resolving the command-line arguments themselves.
+
+! go get -e example.net/pkgdropped@v1.2.0
+stderr '^go: example.net/pkgdropped@v1.2.0: '
+cmp go.mod go.mod.orig
+
+! go get -e example.net/pkgdropped/subpkg@v1.1.0
+stderr '^go: module example.net/pkgdropped@v1.1.0 found, but does not contain package example.net/pkgdropped/subpkg$'
+cmp go.mod go.mod.orig
+
+! go get -e example.net/usepkgdropped example.net/nonexistent
+stderr '^go: module example.net/nonexistent: '
+cmp go.mod go.mod.orig
+
+# With the "all" pattern the dropped package is reported while resolving
+# the argument, so -e does not suppress it either.
+! go get -e -u all
+stderr '^go: all: module example.net/pkgdropped@upgrade found \(v1.1.0\), but does not contain package example.net/pkgdropped/subpkg$'
+cmp go.mod go.mod.orig
+
+
+# -e also applies when the main module itself imports the dropped package.
+
+cd own
+go mod tidy
+cp go.mod go.mod.orig
+! go get -u ./...
+stderr '^go: example.com/own imports\n\texample.net/pkgdropped/subpkg: cannot find module providing package example.net/pkgdropped/subpkg$'
+cmp go.mod go.mod.orig
+
+go get -e -u ./...
+stderr -count=1 '^go: example.com/own imports\n\texample.net/pkgdropped/subpkg: cannot find module providing package example.net/pkgdropped/subpkg$'
+stderr '^go: upgraded example.net/pkgdropped v1.0.0 => v1.1.0$'
+cmp go.mod go.mod.upgraded
+cd ..
+
+
+# -e applies to test dependencies loaded with -t.
+
+cd intest
+go mod tidy
+cp go.mod go.mod.orig
+go get -u ./...
+cmp go.mod go.mod.orig
+
+! go get -t -u ./...
+stderr '^go: example.com/intest tested by\n\texample.com/intest.test imports\n\texample.net/usepkgdropped imports\n\texample.net/pkgdropped/subpkg: cannot find module providing package example.net/pkgdropped/subpkg$'
+cmp go.mod go.mod.orig
+
+go get -e -t -u ./...
+stderr -count=1 '^go: example.com/intest tested by\n\texample.com/intest.test imports\n\texample.net/usepkgdropped imports\n\texample.net/pkgdropped/subpkg: cannot find module providing package example.net/pkgdropped/subpkg$'
+stderr '^go: upgraded example.net/pkgdropped v1.0.0 => v1.1.0$'
+cmp go.mod go.mod.upgraded
+cd ..
+
+
+# -e also applies to errors matching the patterns to packages, such as
+# a workspace whose module graph cannot be fully loaded.
+
+cd ws/m
+go mod tidy
+cp go.mod go.mod.orig
+cd ..
+go work init ./m ./n
+cd m
+! go get example.net/pkgdropped/...@v1.1.0
+stderr 'example.net/nonexistent@v1.0.0: reading '
+cmp go.mod go.mod.orig
+
+go get -e example.net/pkgdropped/...@v1.1.0
+stderr 'example.net/nonexistent@v1.0.0: reading '
+stderr '^go: upgraded example.net/pkgdropped v1.0.0 => v1.1.0$'
+cmp go.mod go.mod.upgraded
+cd ../..
+
+
+# -e does not depend on -u: a missing transitive import is reported,
+# and the requirement that could be resolved is still added.
+
+cd missing
+cp go.mod go.mod.orig
+! go get
+stderr '^go: example.com/missing imports\n\texample.net/c imports\n\texample.net/oops: cannot find module providing package example.net/oops$'
+cmp go.mod go.mod.orig
+
+go get -e
+stderr -count=1 '^go: example.com/missing imports\n\texample.net/c imports\n\texample.net/oops: cannot find module providing package example.net/oops$'
+stderr '^go: added example.net/c v0.1.0$'
+cmp go.mod go.mod.want
+cd ..
+
+-- go.mod --
+module example.com/m
+
+go 1.21
+
+require example.net/usepkgdropped v1.0.0
+
+require example.net/pkgdropped v1.0.0 // indirect
+-- go.mod.upgraded --
+module example.com/m
+
+go 1.21
+
+require example.net/usepkgdropped v1.0.0
+
+require example.net/pkgdropped v1.1.0 // indirect
+-- m.go --
+package m
+
+import _ "example.net/usepkgdropped"
+-- own/go.mod --
+module example.com/own
+
+go 1.21
+
+require example.net/pkgdropped v1.0.0
+-- own/go.mod.upgraded --
+module example.com/own
+
+go 1.21
+
+require example.net/pkgdropped v1.1.0
+-- own/own.go --
+package own
+
+import (
+	_ "example.net/pkgdropped"
+	_ "example.net/pkgdropped/subpkg"
+)
+-- intest/go.mod --
+module example.com/intest
+
+go 1.21
+
+require example.net/usepkgdropped v1.0.0
+
+require example.net/pkgdropped v1.0.0 // indirect
+-- intest/go.mod.upgraded --
+module example.com/intest
+
+go 1.21
+
+require example.net/usepkgdropped v1.0.0
+
+require example.net/pkgdropped v1.1.0 // indirect
+-- intest/intest.go --
+package intest
+-- intest/intest_test.go --
+package intest
+
+import _ "example.net/usepkgdropped"
+-- ws/m/go.mod --
+module example.com/wsm
+
+go 1.21
+
+require example.net/pkgdropped v1.0.0
+-- ws/m/go.mod.upgraded --
+module example.com/wsm
+
+go 1.21
+
+require example.net/pkgdropped v1.1.0
+-- ws/m/m.go --
+package m
+
+import _ "example.net/pkgdropped"
+-- ws/n/go.mod --
+module example.com/wsn
+
+go 1.21
+
+require example.net/nonexistent v1.0.0
+-- ws/n/n.go --
+package n
+-- missing/go.mod --
+module example.com/missing
+
+go 1.21
+
+replace example.net/c v0.1.0 => ../c
+-- missing/go.mod.want --
+module example.com/missing
+
+go 1.21
+
+replace example.net/c v0.1.0 => ../c
+
+require example.net/c v0.1.0
+-- missing/missing.go --
+package missing
+
+import _ "example.net/c"
+-- c/go.mod --
+module example.net/c
+
+go 1.21
+-- c/c.go --
+package c
+
+import _ "example.net/oops"
